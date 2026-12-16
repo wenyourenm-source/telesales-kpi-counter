@@ -219,8 +219,19 @@
     width: 100%; font-size: 16px; font-weight: 700; padding: 13px 0;
     background: var(--accent); color: #fff; border: none; border-radius: 10px;
   }
+  .overlay button.secondary {
+    width: 100%; font-size: 13.5px; font-weight: 600; padding: 10px 0; margin-top: 8px;
+    background: transparent; color: var(--muted); border: 1px solid var(--tile-border); border-radius: 10px;
+  }
   .overlay .error { color: var(--danger); font-size: 12.5px; margin: -6px 0 10px; }
   .hidden { display: none !important; }
+
+  /* ---- 生産性（本日の時間あたり件数）---- */
+  .productivity-row {
+    margin-top: 6px; font-size: 11.5px; color: var(--muted);
+    display: flex; justify-content: space-between; gap: 8px;
+  }
+  .productivity-row .prod-value { font-weight: 700; color: var(--text); }
 
   .config-warning {
     background: #fdece7; color: #a33; font-size: 11.5px; text-align: center;
@@ -372,6 +383,10 @@
       <div class="rank-bar-track"><div class="rank-bar-fill" id="rankBarFill"></div></div>
       <div class="rank-remain" id="rankRemain"></div>
     </div>
+    <div class="productivity-row hidden" id="productivityRow">
+      <span>本日 <span id="productivityHours"></span>時間 稼働</span>
+      <span>コール数/時間 <span class="prod-value" id="productivityCallsPerHour"></span></span>
+    </div>
   </header>
 
   <div id="configWarning" class="config-warning hidden">
@@ -431,6 +446,17 @@
   </div>
 </div>
 
+<div class="overlay hidden" id="workHoursOverlay">
+  <div class="card">
+    <h2>今日の稼働時間を入力してください</h2>
+    <p>1時間あたりの生産性を集計するために使います。あとで何度か確認が表示されます。</p>
+    <input id="workHoursInput" type="number" inputmode="decimal" step="0.5" min="0" max="24" placeholder="例：8" />
+    <div class="error hidden" id="workHoursError">0〜24の数字で入力してください</div>
+    <button class="primary" id="workHoursSaveBtn">この内容で記録する</button>
+    <button class="secondary" id="workHoursSkipBtn">あとで入力する</button>
+  </div>
+</div>
+
 <div class="rare-frame" id="rareFrame"></div>
 <div class="rare-toast" id="rareToast"></div>
 <div class="levelup-frame" id="levelupFrame"></div>
@@ -475,8 +501,14 @@
     CUM_BASE: "tc_cum_base",
     CUM_DELTA: "tc_cum_delta",
     CUM_TIER_SEEN: "tc_cum_tier_seen",
-    CUM_EQUIP: "tc_cum_equip"
+    CUM_EQUIP: "tc_cum_equip",
+    WORKHOURS_DATE: "tc_workhours_date",
+    WORKHOURS_VALUE: "tc_workhours_value",
+    WORKHOURS_LAST_REMINDER: "tc_workhours_last_reminder",
+    WORKHOURS_PENDING: "tc_workhours_pending"
   };
+
+  var WORKHOURS_REMINDER_INTERVAL_MS = 90 * 60 * 1000; // 1回スキップしてから次に促すまでの間隔
 
   // ---- 称号・レベル（累計コール数、アプリ運用開始からの全期間）----
   // threshold: 到達に必要な累計コール数。category: 配色（.cat-xxx のクラス名に対応）。
@@ -595,7 +627,11 @@
     cumBase: parseInt(localStorage.getItem(LS.CUM_BASE), 10) || 0,
     cumDelta: parseInt(localStorage.getItem(LS.CUM_DELTA), 10) || 0,
     cumTierSeen: parseInt(localStorage.getItem(LS.CUM_TIER_SEEN), 10) || 0,
-    equipIdx: localStorage.getItem(LS.CUM_EQUIP) !== null ? parseInt(localStorage.getItem(LS.CUM_EQUIP), 10) : -1
+    equipIdx: localStorage.getItem(LS.CUM_EQUIP) !== null ? parseInt(localStorage.getItem(LS.CUM_EQUIP), 10) : -1,
+    workHoursDate: localStorage.getItem(LS.WORKHOURS_DATE) || "",
+    workHoursValue: localStorage.getItem(LS.WORKHOURS_VALUE) !== null ? parseFloat(localStorage.getItem(LS.WORKHOURS_VALUE)) : null,
+    workHoursLastReminder: parseInt(localStorage.getItem(LS.WORKHOURS_LAST_REMINDER), 10) || 0,
+    pendingWorkHours: loadJSON(LS.WORKHOURS_PENDING, null)
   };
 
   function persistCounters() {
@@ -646,6 +682,14 @@
   var omikujiRank = document.getElementById("omikujiRank");
   var omikujiMessage = document.getElementById("omikujiMessage");
   var omikujiCloseBtn = document.getElementById("omikujiCloseBtn");
+  var workHoursOverlay = document.getElementById("workHoursOverlay");
+  var workHoursInput = document.getElementById("workHoursInput");
+  var workHoursError = document.getElementById("workHoursError");
+  var workHoursSaveBtn = document.getElementById("workHoursSaveBtn");
+  var workHoursSkipBtn = document.getElementById("workHoursSkipBtn");
+  var productivityRow = document.getElementById("productivityRow");
+  var productivityHours = document.getElementById("productivityHours");
+  var productivityCallsPerHour = document.getElementById("productivityCallsPerHour");
   var rareFrame = document.getElementById("rareFrame");
   var rareToast = document.getElementById("rareToast");
   var rankCard = document.getElementById("rankCard");
@@ -753,6 +797,7 @@
     renderMode();
     renderStatus();
     renderRank();
+    renderProductivity();
   }
 
   /**
@@ -1050,6 +1095,7 @@
 
     persistCounters();
     renderCounts();
+    renderProductivity();
     renderStatus();
     scheduleFlush();
   }
@@ -1093,6 +1139,7 @@
 
     persistCounters();
     renderCounts();
+    renderProductivity();
     renderStatus();
     scheduleFlush();
   }
@@ -1199,7 +1246,10 @@
   var OMIKUJI_RANK_CATEGORY = { "大吉": "gold", "中吉": "purple", "吉": "blue", "小吉": "silver", "末吉": "gray" };
   function maybeShowOmikuji() {
     var today = jstDateString();
-    if (localStorage.getItem(LS.OMIKUJI_DAY) === today) return;
+    if (localStorage.getItem(LS.OMIKUJI_DAY) === today) {
+      maybeShowWorkHoursPrompt(true);
+      return;
+    }
     var pick = OMIKUJI[Math.floor(Math.random() * OMIKUJI.length)];
     var category = OMIKUJI_RANK_CATEGORY[pick.rank] || "gray";
     omikujiRank.textContent = pick.rank;
@@ -1208,6 +1258,76 @@
     omikujiOverlay.classList.remove("hidden");
     localStorage.setItem(LS.OMIKUJI_DAY, today);
     playGrandEffect(category);
+  }
+
+  // ---- 稼働時間の入力（おみくじの後・1日に数回リマインド）----
+  function persistWorkHours() {
+    localStorage.setItem(LS.WORKHOURS_DATE, state.workHoursDate);
+    if (state.workHoursValue === null) {
+      localStorage.removeItem(LS.WORKHOURS_VALUE);
+    } else {
+      localStorage.setItem(LS.WORKHOURS_VALUE, String(state.workHoursValue));
+    }
+    localStorage.setItem(LS.WORKHOURS_LAST_REMINDER, String(state.workHoursLastReminder));
+    if (state.pendingWorkHours) {
+      saveJSON(LS.WORKHOURS_PENDING, state.pendingWorkHours);
+    } else {
+      localStorage.removeItem(LS.WORKHOURS_PENDING);
+    }
+  }
+
+  /**
+   * force=true: アプリを開いた直後など、間隔を無視して即チェック（まだ未入力ならその場で表示）。
+   * force=false: 定期チェック用。前回のリマインドから一定時間経っていなければ何もしない。
+   */
+  function maybeShowWorkHoursPrompt(force) {
+    if (!state.name) return;
+    var today = jstDateString();
+    if (state.workHoursDate === today && state.workHoursValue !== null) return; // 本日分は入力済み
+    if (!omikujiOverlay.classList.contains("hidden")) return; // おみくじ表示中は重ねて出さない
+    if (!workHoursOverlay.classList.contains("hidden")) return; // 既に表示中
+    var now = Date.now();
+    if (!force && now - state.workHoursLastReminder < WORKHOURS_REMINDER_INTERVAL_MS) return;
+    state.workHoursLastReminder = now;
+    persistWorkHours();
+    workHoursInput.value = "";
+    workHoursError.classList.add("hidden");
+    workHoursOverlay.classList.remove("hidden");
+  }
+
+  function saveWorkHoursInput() {
+    var raw = workHoursInput.value.trim();
+    var hours = parseFloat(raw);
+    if (raw === "" || isNaN(hours) || hours < 0 || hours > 24) {
+      workHoursError.classList.remove("hidden");
+      return;
+    }
+    workHoursError.classList.add("hidden");
+    var today = jstDateString();
+    state.workHoursDate = today;
+    state.workHoursValue = hours;
+    persistWorkHours();
+    state.pendingWorkHours = { name: state.name, date: today, hours: hours };
+    workHoursOverlay.classList.add("hidden");
+    renderProductivity();
+    scheduleFlush();
+  }
+
+  function skipWorkHoursInput() {
+    workHoursOverlay.classList.add("hidden");
+    // state.workHoursLastReminder は表示時に既に更新済みなので、ここでは閉じるだけでよい
+  }
+
+  function renderProductivity() {
+    var today = jstDateString();
+    if (state.workHoursDate !== today || !state.workHoursValue || state.workHoursValue <= 0) {
+      productivityRow.classList.add("hidden");
+      return;
+    }
+    var callsPerHour = (state.counts.call || 0) / state.workHoursValue;
+    productivityHours.textContent = state.workHoursValue;
+    productivityCallsPerHour.textContent = callsPerHour.toFixed(1) + "件";
+    productivityRow.classList.remove("hidden");
   }
 
   // ---- サーバー送信 ----
@@ -1228,7 +1348,7 @@
   function flushQueue() {
     configWarning.classList.toggle("hidden", endpointReady());
     if (flushing) return;
-    if (!state.queue.length) { renderStatus(); return; }
+    if (!state.queue.length && !state.pendingWorkHours) { renderStatus(); return; }
     if (!endpointReady() || !navigator.onLine) {
       renderStatus();
       flushTimer = setTimeout(flushQueue, FLUSH_RETRY_MS);
@@ -1237,12 +1357,16 @@
 
     flushing = true;
     var batch = state.queue.slice(0, BATCH_SIZE);
+    var workHoursPayload = state.pendingWorkHours;
     renderStatus();
+
+    var payload = { events: batch };
+    if (workHoursPayload) payload.workHours = workHoursPayload;
 
     fetch(window.APPS_SCRIPT_URL, {
       method: "POST",
       headers: { "Content-Type": "text/plain;charset=utf-8" }, // CORSプリフライト回避のため text/plain を使用
-      body: JSON.stringify({ events: batch })
+      body: JSON.stringify(payload)
     })
       .then(function (res) { return res.json(); })
       .then(function (json) {
@@ -1251,9 +1375,13 @@
           var sentIds = {};
           batch.forEach(function (ev) { sentIds[ev.clientEventId] = true; });
           state.queue = state.queue.filter(function (ev) { return !sentIds[ev.clientEventId]; });
+          if (workHoursPayload && state.pendingWorkHours === workHoursPayload) {
+            state.pendingWorkHours = null;
+            persistWorkHours();
+          }
           persistCounters();
           renderStatus();
-          if (state.queue.length) scheduleFlush();
+          if (state.queue.length || state.pendingWorkHours) scheduleFlush();
         } else {
           flushTimer = setTimeout(flushQueue, FLUSH_RETRY_MS);
         }
@@ -1285,7 +1413,13 @@
     titleOverlay.classList.remove("hidden");
   });
   titleCloseBtn.addEventListener("click", function () { titleOverlay.classList.add("hidden"); });
-  omikujiCloseBtn.addEventListener("click", function () { omikujiOverlay.classList.add("hidden"); });
+  omikujiCloseBtn.addEventListener("click", function () {
+    omikujiOverlay.classList.add("hidden");
+    maybeShowWorkHoursPrompt(true);
+  });
+  workHoursSaveBtn.addEventListener("click", saveWorkHoursInput);
+  workHoursSkipBtn.addEventListener("click", skipWorkHoursInput);
+  workHoursInput.addEventListener("keydown", function (e) { if (e.key === "Enter") saveWorkHoursInput(); });
 
   window.addEventListener("online", function () { renderStatus(); scheduleFlush(); });
   window.addEventListener("offline", renderStatus);
@@ -1295,9 +1429,10 @@
       scheduleFlush();
       fetchIndustries();
       fetchMyStats();
+      maybeShowWorkHoursPrompt(false);
     }
   });
-  setInterval(function () { ensureDayRollover(); scheduleFlush(); }, 15000);
+  setInterval(function () { ensureDayRollover(); scheduleFlush(); maybeShowWorkHoursPrompt(false); }, 15000);
 
   function saveName() {
     var v = nameInput.value.trim();
@@ -1330,7 +1465,7 @@
       maybeShowOmikuji();
     }
 
-    if (state.queue.length) scheduleFlush();
+    if (state.queue.length || state.pendingWorkHours) scheduleFlush();
     fetchIndustries();
     fetchMyStats();
 
