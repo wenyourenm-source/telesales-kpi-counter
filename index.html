@@ -230,6 +230,7 @@
   .productivity-row {
     margin-top: 6px; font-size: 11.5px; color: var(--muted);
     display: flex; justify-content: space-between; gap: 8px;
+    cursor: pointer;
   }
   .productivity-row .prod-value { font-weight: 700; color: var(--text); }
 
@@ -384,7 +385,7 @@
       <div class="rank-remain" id="rankRemain"></div>
     </div>
     <div class="productivity-row hidden" id="productivityRow">
-      <span>本日 <span id="productivityHours"></span>時間 稼働</span>
+      <span>本日 <span id="productivityHours"></span>時間 稼働（タップで修正）</span>
       <span>コール数/時間 <span class="prod-value" id="productivityCallsPerHour"></span></span>
     </div>
   </header>
@@ -1292,6 +1293,7 @@
     persistWorkHours();
     workHoursInput.value = "";
     workHoursError.classList.add("hidden");
+    workHoursSkipBtn.textContent = "あとで入力する";
     workHoursOverlay.classList.remove("hidden");
   }
 
@@ -1316,6 +1318,17 @@
   function skipWorkHoursInput() {
     workHoursOverlay.classList.add("hidden");
     // state.workHoursLastReminder は表示時に既に更新済みなので、ここでは閉じるだけでよい
+  }
+
+  /* 本日分を入力済みでも、生産性表示タップで修正できるようにする（リマインド間隔には影響させない） */
+  function openWorkHoursEditor() {
+    if (!state.name) return;
+    var today = jstDateString();
+    if (state.workHoursDate !== today || state.workHoursValue === null) return;
+    workHoursInput.value = state.workHoursValue;
+    workHoursError.classList.add("hidden");
+    workHoursSkipBtn.textContent = "閉じる";
+    workHoursOverlay.classList.remove("hidden");
   }
 
   function renderProductivity() {
@@ -1419,6 +1432,7 @@
   });
   workHoursSaveBtn.addEventListener("click", saveWorkHoursInput);
   workHoursSkipBtn.addEventListener("click", skipWorkHoursInput);
+  productivityRow.addEventListener("click", openWorkHoursEditor);
   workHoursInput.addEventListener("keydown", function (e) { if (e.key === "Enter") saveWorkHoursInput(); });
 
   window.addEventListener("online", function () { renderStatus(); scheduleFlush(); });
