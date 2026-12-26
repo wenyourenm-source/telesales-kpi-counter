@@ -307,8 +307,23 @@
   }
   @keyframes rare-rainbow-text { to { background-position: 300% 0; } }
 
-  /* ---- 演出共通パーツ（衝撃波リング・飛散パーティクル）----
-     transform/opacityのみで動かす軽量な構成。レア演出・レベルアップ演出の両方から使い回す。 */
+  /* ---- 演出共通パーツ（画面フラッシュ・衝撃波リング・飛散パーティクル）----
+     transform/opacityのみで動かす軽量な構成。レア演出・レベルアップ・おみくじ・アポ獲得演出で使い回す。 */
+  .fx-flash {
+    position: fixed; inset: 0; pointer-events: none; z-index: 148;
+    opacity: 0; animation: fx-flash-pulse 0.4s ease-out forwards;
+  }
+  @keyframes fx-flash-pulse {
+    0% { opacity: 0.45; }
+    100% { opacity: 0; }
+  }
+  @keyframes fx-shake {
+    10%, 90% { transform: translate3d(-1px, 0, 0); }
+    20%, 80% { transform: translate3d(2px, 0, 0); }
+    30%, 50%, 70% { transform: translate3d(-4px, 0, 0); }
+    40%, 60% { transform: translate3d(4px, 0, 0); }
+  }
+  body.fx-shake { animation: fx-shake 0.35s linear; }
   .fx-ring {
     position: fixed; left: 50%; top: 30%; width: 160px; height: 160px; margin: -80px 0 0 -80px;
     border-radius: 50%; border-width: 4px; border-style: solid;
@@ -950,6 +965,21 @@
     rainbow: { color: "#ffffff", emojis: ["🎉", "✨", "🌟", "👑", "💎"], count: 24 }
   };
 
+  function spawnFlash(color) {
+    var flash = document.createElement("div");
+    flash.className = "fx-flash";
+    flash.style.background = color;
+    document.body.appendChild(flash);
+    setTimeout(function () { flash.remove(); }, 450);
+  }
+
+  function shakeScreen() {
+    document.body.classList.remove("fx-shake");
+    void document.body.offsetWidth; // リフローでアニメーションを再始動できるようにする
+    document.body.classList.add("fx-shake");
+    setTimeout(function () { document.body.classList.remove("fx-shake"); }, 400);
+  }
+
   function spawnRing(color) {
     var ring = document.createElement("div");
     ring.className = "fx-ring";
@@ -1033,11 +1063,22 @@
     }
   }
 
+  // カテゴリの格（9段階）。上位（red以上）はリング・パーティクルを2段打ちにし、画面シェイクも加える。
+  var FX_INTENSITY_ORDER = ["gray", "bronze", "silver", "blue", "purple", "red", "gold", "aurora", "rainbow"];
   function playGrandEffect(category) {
     var style = FX_CATEGORY_STYLE[category] || FX_CATEGORY_STYLE.gray;
+    var rank = FX_INTENSITY_ORDER.indexOf(category);
     playFxSound(category);
+    spawnFlash(style.color);
     spawnRing(style.color);
     spawnBurst(style.emojis, style.count);
+    if (rank >= FX_INTENSITY_ORDER.indexOf("red")) {
+      shakeScreen();
+      setTimeout(function () {
+        spawnRing(style.color);
+        spawnBurst(style.emojis, Math.round(style.count * 0.6));
+      }, 160);
+    }
   }
 
   var levelupTimer = null;
